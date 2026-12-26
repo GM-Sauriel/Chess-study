@@ -51,7 +51,7 @@ small{display:block;opacity:.75}
 .sq.warn{box-shadow:inset 0 0 0 3px #e5484d}
 #moves{max-height:110px;overflow:auto;margin:6px 0}
 .mv{font:inherit;color:inherit;background:none;border:0;border-radius:4px;padding:3px 5px}.mv.on{background:#f0a500;color:#111}
-html,body{overflow-x:hidden;overscroll-behavior:contain;-webkit-tap-highlight-color:transparent}
+html,body{overflow-x:clip;-webkit-tap-highlight-color:transparent}
 :root{padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
 main{padding:12px 4px}
 .btn,select,.mv,textarea,input[type=range]{min-height:44px}
@@ -59,6 +59,10 @@ main{padding:12px 4px}
 label{display:inline-flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;min-height:44px}
 input[type=checkbox]{width:24px;height:24px}
 .sq{touch-action:manipulation}
+.sl{display:flex;flex-wrap:nowrap;width:100%}.sl input{flex:1}
+#edit{display:grid;grid-template-columns:repeat(8,1fr);container-type:inline-size}#edit .sq{aspect-ratio:1}
+#pal{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:8px}#pal button{aspect-ratio:1;min-height:44px}#pal .on{box-shadow:inset 0 0 0 4px #f0a500}
+#msg{font-weight:700}
 </style>
 </head>
 <body>
@@ -81,6 +85,19 @@ input[type=checkbox]{width:24px;height:24px}
 <label><input type="checkbox" id="hint" checked> Show best move</label>
 </div>
 <div class="row"><label style="width:100%">Engine strength: <span id="elo"></span><input type="range" id="lvl" min="1" max="20" value="20" style="width:100%"></label><label><input type="checkbox" id="warn" checked> Warnings</label><label><input type="checkbox" id="snd" checked> Sounds</label><select id="drill" aria-label="Practise"></select></div>
+<div class="row"><label class="btn">📷 Take photo<input type="file" id="cam" accept="image/*" capture="environment" hidden></label><label class="btn">🖼 From gallery<input type="file" id="gal" accept="image/*" hidden></label></div>
+<div id="scan" hidden>
+<p>1. Move the sliders until the grid sits exactly on the board.</p>
+<canvas id="pic" style="width:100%"></canvas>
+<label class="sl">Left<input type="range" id="cx" max="1000"></label><label class="sl">Top<input type="range" id="cy" max="1000"></label><label class="sl">Size<input type="range" id="cs" min="100" max="1000"></label>
+<div class="row"><label><input type="checkbox" id="bb"> Black is at the bottom</label><button class="btn" id="read">Read pieces</button><button class="btn" id="startpos">It’s the starting position</button></div>
+<p>2. Check every square. Pick a piece, then tap a square to fix it. “?” means unsure.</p>
+<div id="edit"></div><div id="pal"></div>
+<p>3. Who moves next?</p>
+<div class="row"><label><input type="radio" name="turn" value="w"> White to play</label><label><input type="radio" name="turn" value="b"> Black to play</label><label><input type="checkbox" id="castle" checked> Castling still allowed</label></div>
+<div class="row"><button class="btn" id="accept">Accept position</button><button class="btn" id="cancel">Cancel</button></div>
+<div id="msg" role="alert"></div>
+</div>
 <textarea id="text" rows="3" aria-label="FEN or PGN" placeholder="Paste a FEN position or a PGN game"></textarea>
 <div class="row"><button class="btn" id="load">Load position</button><button class="btn" id="review">Review game</button></div>
 <div id="report" aria-live="polite"></div>
@@ -592,6 +609,81 @@ $('import').onchange=e=>{const f=e.target.files[0];if(f)f.text().then(t=>{
   location.reload();
 })};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+<script>
+let img=null,cells=Array(64).fill(''),feats=[],pick='';
+const msg=t=>$('msg').textContent=t,pic=$('pic');
+let tpl={};try{tpl=JSON.parse(localStorage.getItem('tpl'))||{}}catch(e){}
+function box(){const s=Math.min(pic.width,pic.height)*$('cs').value/1000;return[(pic.width-s)*$('cx').value/1000,(pic.height-s)*$('cy').value/1000,s]}
+function draw(){
+  const g=pic.getContext('2d'),[x,y,s]=box();g.drawImage(img,0,0,pic.width,pic.height);
+  g.strokeStyle='#f0a500';g.lineWidth=2;g.beginPath();
+  for(let i=0;i<=8;i++){const d=i*s/8;g.moveTo(x+d,y);g.lineTo(x+d,y+s);g.moveTo(x,y+d);g.lineTo(x+s,y+d)}g.stroke();
+}
+// A square becomes: which pixels differ from its background, and how bright they are
+function features(){
+  const [x,y,s]=box(),q=s/8,c=document.createElement('canvas'),g=c.getContext('2d',{willReadFrequently:true});c.width=c.height=20;
+  return cells.map((_,i)=>{
+    g.drawImage(img,(x+(i%8+.06)*q)*img.width/pic.width,(y+((i>>3)+.06)*q)*img.height/pic.height,.88*q*img.width/pic.width,.88*q*img.height/pic.height,0,0,20,20);
+    const d=g.getImageData(0,0,20,20).data,ring=[[],[],[]];
+    for(let p=0;p<400;p++){const a=p%20,b=p/20|0;if(a<2||a>17||b<2||b>17)ring.forEach((r,k)=>r.push(d[p*4+k]))}
+    const bg=ring.map(r=>r.sort((m,n)=>m-n)[r.length>>1]),f=[];let n=0;
+    for(let p=0;p<400;p++){const on=Math.hypot(d[p*4]-bg[0],d[p*4+1]-bg[1],d[p*4+2]-bg[2])>40?1:0;n+=on;f.push(on,on?Math.round((d[p*4]+d[p*4+1]+d[p*4+2])/7.65)/100:0)}
+    return{f,full:n>24};
+  });
+}
+function recognise(x){
+  if(!x.full)return '';
+  let best='?',low=.12;
+  for(const k in tpl)for(const t of tpl[k]){let d=0;for(let i=0;i<800;i++)d+=Math.abs(t[i]-x.f[i]);if(d/800<low){low=d/800;best=k}}
+  return best;
+}
+function learn(){
+  feats.forEach((x,i)=>{const k=cells[i];if(!k||k==='?'||!x.full)return;const a=tpl[k]||(tpl[k]=[]);if(recognise(x)!==k){a.push(x.f);if(a.length>6)a.shift()}});
+  try{localStorage.setItem('tpl',JSON.stringify(tpl))}catch(e){}
+}
+const piece=(e,k,dk)=>{e.className='sq'+(dk?' dk':'')+(k.length===2?' '+k[0]:'');e.innerHTML=k.length===2?svg(k[1]):k};
+function paint(){
+  $('edit').innerHTML='';
+  cells.forEach((k,i)=>{const e=document.createElement('button');piece(e,k,(i%8+(i>>3))%2);e.setAttribute('aria-label','square '+i+' '+k);e.onclick=()=>{cells[i]=pick;paint()};$('edit').appendChild(e)});
+}
+['w','b'].flatMap(c=>[...'kqrbnp'].map(p=>c+p)).concat('').forEach(k=>{
+  const e=document.createElement('button');piece(e,k,1);if(!k){e.textContent='✕';e.classList.add('on')}
+  e.setAttribute('aria-label',k||'erase');
+  e.onclick=()=>{pick=k;[...$('pal').children].forEach(b=>b.classList.toggle('on',b===e))};$('pal').appendChild(e);
+});
+function readBoard(){feats=features();cells=feats.map(recognise);paint();msg(Object.keys(tpl).length?'Check the squares below.':'First time: tap “It’s the starting position” if it is one, or place the pieces yourself. The app learns when you accept.')}
+function open_(file){
+  if(!file)return;
+  const i=new Image();
+  i.onload=()=>{img=i;const k=Math.min(1,900/i.width);pic.width=i.width*k;pic.height=i.height*k;$('cx').value=$('cy').value=500;$('cs').value=1000;
+    document.querySelectorAll('[name=turn]').forEach(r=>r.checked=false);$('scan').hidden=false;cells.fill('');feats=[];draw();paint();msg('');$('scan').scrollIntoView()};
+  i.onerror=()=>say('That file could not be opened as a picture.');
+  i.src=URL.createObjectURL(file);
+}
+// The function named read() for PGN text is declared earlier, so the scanner button calls this one
+$('cam').onchange=$('gal').onchange=e=>{open_(e.target.files[0]);e.target.value=''};
+['cx','cy','cs'].forEach(id=>$(id).oninput=()=>{draw();feats=[]});
+$('read').onclick=()=>readBoard();
+$('startpos').onclick=()=>{feats=features();const r='rnbqkbnr';cells=cells.map((_,i)=>{const row=i>>3,col=$('bb').checked?7-i%8:i%8,rank=$('bb').checked?row+1:8-row;return rank===8?'b'+r[col]:rank===7?'bp':rank===2?'wp':rank===1?'w'+r[col]:''});paint();msg('Now choose who moves and accept.')};
+$('cancel').onclick=()=>$('scan').hidden=true;
+$('accept').onclick=()=>{
+  const turn=document.querySelector('[name=turn]:checked');
+  if(!turn)return msg('Choose White to play or Black to play first.');
+  if(cells.includes('?'))return msg('Fix the squares marked ? first.');
+  const view=$('bb').checked?[...cells].reverse():cells,at={};
+  view.forEach((k,i)=>at['abcdefgh'[i%8]+(8-(i>>3))]=k);
+  if(['wk','bk'].some(k=>view.filter(c=>c===k).length!==1))return msg('There must be exactly one white king and one black king.');
+  if(view.some((k,i)=>k[1]==='p'&&(i<8||i>55)))return msg('A pawn cannot be on the first or last rank.');
+  const place=[0,1,2,3,4,5,6,7].map(r=>view.slice(r*8,r*8+8).map(k=>!k?'1':k[0]==='w'?k[1].toUpperCase():k[1]).join('').replace(/1+/g,m=>m.length)).join('/');
+  let c='';if($('castle').checked){if(at.e1==='wk'){if(at.h1==='wr')c+='K';if(at.a1==='wr')c+='Q'}if(at.e8==='bk'){if(at.h8==='br')c+='k';if(at.a8==='br')c+='q'}}
+  const t=turn.value,fen=place+' '+t+' '+(c||'-')+' - 0 1',other=flipTurn(fen,t==='w'?'b':'w');
+  if(!other)return msg('That position could not be loaded.');
+  if(other.in_check())return msg('The side that just moved is in check. Check the pieces and who moves.');
+  if(feats.length)learn();
+  stop();game=new Chess(fen);redo=[];sel=null;badge=null;flip=$('bb').checked;$('side').value='';$('report').textContent='';$('scan').hidden=true;analyse();
+  say('Position loaded: '+(t==='w'?'White':'Black')+' to play.');scrollTo({top:0});
+};
 </script>
 </body>
 </html>
