@@ -1,5 +1,5 @@
 // Change the version name after every update so phones pick up new files
-const CACHE = 'chess-study-v3';
+const CACHE = 'chess-study-v5';
 const SHELL = ['./', 'index.html', 'manifest.json', 'sf10.js',
   'icon-192.png', 'icon-512.png', 'maskable-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js',

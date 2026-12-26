@@ -63,6 +63,7 @@ input[type=checkbox]{width:24px;height:24px}
 #edit{display:grid;grid-template-columns:repeat(8,1fr);container-type:inline-size}#edit .sq{aspect-ratio:1}
 #pal{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:8px}#pal button{aspect-ratio:1;min-height:44px}#pal .on{box-shadow:inset 0 0 0 4px #f0a500}
 #msg{font-weight:700}
+.sq.lit{box-shadow:inset 0 0 0 4px #f0a500,inset 0 0 14px 6px #ffd54a;filter:brightness(1.15)}
 </style>
 </head>
 <body>
@@ -683,6 +684,28 @@ $('accept').onclick=()=>{
   if(feats.length)learn();
   stop();game=new Chess(fen);redo=[];sel=null;badge=null;flip=$('bb').checked;$('side').value='';$('report').textContent='';$('scan').hidden=true;analyse();
   say('Position loaded: '+(t==='w'?'White':'Black')+' to play.');scrollTo({top:0});
+};
+</script>
+<script>
+// Hint: first tap lights up the pieces involved, second tap shows the move
+let lit=null;
+const paintBase=render;
+render=function(){
+  paintBase();
+  if(lit&&lit.fen!==game.fen())lit=null;
+  if(lit)[...$('board').children].forEach(e=>{if(lit.sq.includes(e.getAttribute('aria-label').slice(0,2)))e.classList.add('lit')});
+};
+$('nudge').onclick=()=>{
+  const fen=game.fen(),m=mode&&answer?answer():best,x=m&&new Chess(fen).move(m,{sloppy:true});
+  if(!x)return say('Wait for the engine to finish, then tap Hint.');
+  const second=lit&&lit.fen===fen;
+  $('hint').checked=false;level=0;$('why').textContent='';
+  $('info').textContent=$('info').textContent.split('. Line')[0];
+  if(!mode)$('best').textContent='Your move';
+  lit={fen,sq:x.captured?[x.from,x.to]:[x.from]};
+  sol=second?{fen,m:x}:null;
+  say(second?'Hint: play '+x.san+'.':'Hint: look at the lit '+(x.captured?'pieces':'piece')+'. Tap Hint again for the move.');
+  render();
 };
 </script>
 </body>
