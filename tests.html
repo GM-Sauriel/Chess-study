@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess Study self-test</title>
+<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:12px}button{font:inherit;min-height:44px;padding:8px 16px}iframe{position:absolute;left:-9999px;width:360px;height:740px;border:0}</style>
+</head>
+<body>
+<h1>Self-test</h1>
+<p id="sum">Running, about a minute. Keep this screen open…</p>
+<button id="copy" disabled>Copy results</button>
+<ul id="list"></ul>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),results=[];
+// The app under test shares this storage, so keep a copy and put it back afterwards
+const KEYS=['game','stars','prefs','main','tpl'],saved=KEYS.map(k=>localStorage.getItem(k));
+const T=location.search?1500:40000;
+async function until(f,ms=T){const end=Date.now()+ms;while(Date.now()<end){try{if(f())return true}catch(e){}await new Promise(r=>setTimeout(r,200))}return false}
+async function test(name,fn){let ok=false,why='';try{ok=await fn()}catch(e){why=' ('+e.message+')'}const line=(ok?'✅ ':'❌ ')+name+why;results.push(line);const li=document.createElement('li');li.textContent=line;$('list').append(li)}
+const after=(fen,moves)=>{const c=fen?new Chess(fen):new Chess();moves.split(' ').forEach(m=>{if(!c.move(m,{sloppy:true}))throw Error('move '+m)});return c};
+(async()=>{
+  const CDN='https://cdnjs.cloudflare.com/ajax/libs/';
+  for(const f of ['index.html','manifest.json','sw.js','sf10.js','icon-192.png','icon-512.png','maskable-512.png','stockfish-19-lite-single.js','stockfish-19-lite-single.wasm',CDN+'chess.js/0.10.3/chess.min.js',CDN+'stockfish.js/10.0.2/stockfish.js'])
+    await test('File present: '+f.split('/').pop(),async()=>(await fetch(f,{method:'HEAD',cache:'no-store'})).ok);
+  await test('Castling on both sides',()=>after(null,'e4 e5 Nf3 Nc6 Bc4 Bc5 O-O').get('g1').type==='k'&&after('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1','O-O-O').get('d1').type==='r');
+  await test('En passant',()=>!after(null,'e4 a6 e5 d5 exd6').get('d5'));
+  await test('Checkmate',()=>after(null,'f3 e5 g4 Qh4').in_checkmate());
+  await test('Stalemate',()=>new Chess('7k/5Q2/6K1/8/8/8/8/8 b - - 0 1').in_stalemate());
+  await test('Threefold repetition',()=>after(null,'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8').in_threefold_repetition());
+  await test('Insufficient material',()=>new Chess('8/8/8/4k3/8/8/4K3/8 w - - 0 1').insufficient_material());
+
+  const frame=document.createElement('iframe');frame.src='index.html';document.body.append(frame);
+  await new Promise(r=>frame.onload=r);
+  const w=frame.contentWindow,run=c=>w.eval(c),el=id=>w.document.getElementById(id);
+  const load=t=>{el('text').value=t;el('load').click()};
+  await test('Board shows 64 squares',()=>el('board').children.length===64);
+  await test('PGN with comments and variations loads',()=>{load('[Event "t"]\n\n1. e4 {[%clk 0:03:00]} e5 2. Nf3 (2. f4 exf4) Nc6 3. Bb5 $1 a6 *');return run('game.history().length')===6});
+  await test('Opening name',()=>el('opening').textContent.includes('Ruy Lopez'));
+  await test('PGN export',()=>{el('pgn').click();return el('text').value.includes('Bb5')});
+  await test('Trying a side line keeps the game',()=>{el('back').click();el('back').click();run("play({from:'b1',to:'c3'})");const shown=!el('ret').hidden;el('ret').click();return shown&&run('game.history().length+redo.length')===6});
+  await test('Promotion to a knight',()=>{load('8/P6k/8/8/8/8/8/K7 w - - 0 1');run("tap('a7');tap('a8')");el('promo').children[3].click();return run("game.get('a8').type")==='n'});
+  await test('Engine starts',()=>until(()=>run('ready')));
+  await test('Engine is Stockfish 19',()=>el('eng').textContent.includes('19'));
+  await test('Engine finds mate in one',()=>{el('hint').checked=true;load('6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1');return until(()=>el('best').textContent.includes('Ra8'))});
+  await test('Hint lights the piece, then shows an arrow',()=>{el('nudge').click();const lit=w.document.querySelectorAll('.lit').length;el('nudge').click();return lit>0&&el('arrow').children.length>0});
+  await test('Game review grades every move',()=>{load('1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#');el('review').click();return until(()=>el('report').querySelectorAll('button').length>=7,T*2)});
+  frame.remove();
+  KEYS.forEach((k,i)=>saved[i]===null?localStorage.removeItem(k):localStorage.setItem(k,saved[i]));
+  $('sum').textContent=results.filter(r=>r.startsWith('✅')).length+' of '+results.length+' passed';
+  $('copy').disabled=false;
+  $('copy').onclick=()=>navigator.clipboard.writeText($('sum').textContent+'\n'+results.join('\n'));
+})();
+</script>
+</body>
+</html>

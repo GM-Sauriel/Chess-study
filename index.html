@@ -64,13 +64,15 @@ input[type=checkbox]{width:24px;height:24px}
 #pal{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:8px}#pal button{aspect-ratio:1;min-height:44px}#pal .on{box-shadow:inset 0 0 0 4px #f0a500}
 #msg{font-weight:700}
 .sq.lit{box-shadow:inset 0 0 0 4px #f0a500,inset 0 0 14px 6px #ffd54a;filter:brightness(1.15)}
+@media (orientation:landscape) and (max-height:600px){#wrap{max-width:88vh;margin:0 auto}}
 </style>
 </head>
 <body>
 <main>
 <h1>Chess Study Assistant</h1>
 <div id="hud"></div><div id="opening"></div><div id="task" aria-live="polite"></div>
-<div style="position:relative"><div id="board"></div><svg id="arrow" viewBox="0 0 8 8" aria-hidden="true"></svg></div>
+<div id="wrap" style="position:relative"><div id="board"></div><svg id="arrow" viewBox="0 0 8 8" aria-hidden="true"></svg></div>
+<div id="promo" class="row"></div><button class="btn" id="ret" hidden>Return to game</button>
 <div id="bar" title="White’s share of the advantage"><div id="fill"></div></div>
 <div id="grade" aria-live="polite"></div>
 <div id="best" aria-live="polite">Loading engine…</div>
@@ -102,7 +104,7 @@ input[type=checkbox]{width:24px;height:24px}
 <textarea id="text" rows="3" aria-label="FEN or PGN" placeholder="Paste a FEN position or a PGN game"></textarea>
 <div class="row"><button class="btn" id="load">Load position</button><button class="btn" id="review">Review game</button></div>
 <div id="report" aria-live="polite"></div>
-<div class="row"><button class="btn" id="export">Export backup</button><label class="btn">Import backup<input type="file" id="import" accept=".json,application/json" hidden></label></div>
+<div class="row"><button class="btn" id="fen">Copy FEN</button><button class="btn" id="pgn">Copy PGN</button><button class="btn" id="export">Export backup</button><label class="btn">Import backup<input type="file" id="import" accept=".json,application/json" hidden></label></div>
 <small>For study and practice, not for games against other people. + favours White. Engine: <span id="eng">loading</span> (GPL-3.0). Elo levels are rough guides, not measured ratings.</small>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
@@ -132,7 +134,7 @@ function why(fen,mv){
   const me=m.color,out=[],hit=c.moves({verbose:true}).some(x=>x.to===m.to);
   if(m.flags.includes('k')||m.flags.includes('q'))out.push('castles to keep the king safe');
   if(m.promotion)out.push('promotes to a '+NAME[m.promotion]);
-  if(m.captured)out.push(!hit?'wins a free '+NAME[m.captured]:VAL[m.captured]>VAL[m.piece]?'takes a '+NAME[m.captured]+' with a '+NAME[m.piece]:'captures a '+NAME[m.captured]);
+  if(m.captured)out.push(!hit?'takes a '+NAME[m.captured]+' that cannot be recaptured':VAL[m.captured]>VAL[m.piece]?'takes a '+NAME[m.captured]+' with a '+NAME[m.piece]:'captures a '+NAME[m.captured]);
   else{
     const f=flipTurn(fen,me==='w'?'b':'w');
     if(f&&!hit&&f.moves({verbose:true}).some(x=>x.to===m.from&&VAL[x.piece]<VAL[m.piece]))out.push('moves the attacked '+NAME[m.piece]+' to safety');
@@ -202,7 +204,8 @@ function render(){
 }
 function tap(s){
   if($('side').value===game.turn())return;
-  if(sel&&game.moves({square:sel,verbose:true}).some(m=>m.to===s))return play({from:sel,to:s,promotion:'q'});
+  const mv=sel&&game.moves({square:sel,verbose:true}).find(m=>m.to===s);
+  if(mv){const from=sel;return mv.promotion?askPromo(p=>play({from,to:s,promotion:p})):play({from,to:s})}
   const p=game.get(s);
   sel=p&&p.color===game.turn()?s:null;
   render();
@@ -222,7 +225,7 @@ function analyse(){
   const bot=$('side').value===game.turn();
   send('setoption name MultiPV value '+(bot?1:8));
   send('setoption name Skill Level value '+(bot?Math.round(($('lvl').value-1)*20/19):20));
-  send('position fen '+game.fen());
+  send(position());
   send(bot&&$('lvl').value<20?'go depth '+$('lvl').value:'go movetime '+$('time').value);
 }
 function line(pv){
@@ -279,7 +282,7 @@ function step(){
   send('setoption name MultiPV value 2');
   send('setoption name Skill Level value 20');
   send('position fen '+rev.fens[i]);
-  send('go movetime 400');
+  send('go movetime 800');
 }
 const TAGS=[['Brilliant','!!','#1aa39a'],['Great','!','#4a7fd0'],['Best','','#5b9b33'],['Good','','#93a3b1'],['Inaccuracy','?!','#e3ad2c'],['Mistake','?','#e07b24'],['Blunder','??','#cf3a3a']];
 function finish(){
@@ -374,6 +377,7 @@ const key=f=>f.split(' ').slice(0,3).join(' ');
 const LINES=BOOK.split(';').map(s=>s.split('|')),OPEN={};
 LINES.forEach(([n,m])=>{const c=new Chess();m.split(' ').forEach(x=>c.move(x,{sloppy:true}));OPEN[key(c.fen())]=n});
 function opening(){
+  if(game.header().FEN)return '';
   const c=new Chess();let n='';
   for(const x of game.history()){if(!c.move(x,{sloppy:true}))return '';n=OPEN[key(c.fen())]||n}
   return n;
@@ -458,7 +462,7 @@ function quiz(list,i){
   say('Puzzle '+(i+1)+' of '+list.length+': find a better move for '+(game.turn()==='w'?'White':'Black')+'.');
   answer=()=>uci(list[i].best);
   mode=m=>{
-    if(m.from+m.to===list[i].best.slice(0,4)){mode=null;_play(m);win(1);beep(700);say('Correct! ⭐');if(list[i+1])timer=setTimeout(()=>quiz(list,i+1),1600)}
+    if(m.from+m.to+(m.promotion||'')===list[i].best){mode=null;_play(m);win(1);beep(700);say('Correct! ⭐');if(list[i+1])timer=setTimeout(()=>quiz(list,i+1),1600)}
     else{beep(200);sel=null;render();say('Not quite. Try again.')}
   };
   analyse();scrollTo({top:0});
@@ -587,15 +591,15 @@ $('sol').onclick=()=>{
 const elo=()=>{const v=+$('lvl').value;$('elo').textContent='Level '+v+', about '+Math.round((400+(v-1)*3100/19)/50)*50+' Elo'};
 $('lvl').oninput=elo;elo();
 let saved;try{saved=JSON.parse(localStorage.getItem('game'))}catch(e){}
-if(saved&&saved.p){const r=read(saved.p);if(r.g){game=r.g;redo=saved.r||[]}}
+if(saved){if(saved.p){const r=read(saved.p);if(r.g){game=r.g;redo=saved.r||[]}}else redo=saved.r||[]}
 hud();render();
 </script>
 <script>
 const PREFS=['side','time','hint','lvl','warn','snd'],KEYS=['game','stars','prefs'];
-const savePrefs=()=>{const o={flip};PREFS.forEach(id=>{const e=$(id);o[id]=e.type==='checkbox'?e.checked:e.value});try{localStorage.setItem('prefs',JSON.stringify(o))}catch(e){}};
-try{const o=JSON.parse(localStorage.getItem('prefs'));if(o){PREFS.forEach(id=>{const e=$(id);if(e.type==='checkbox')e.checked=o[id];else e.value=o[id]});flip=o.flip;elo();render()}}catch(e){}
-document.addEventListener('change',savePrefs);
-document.addEventListener('click',()=>setTimeout(savePrefs));
+const savePref=(k,v)=>{try{const o=JSON.parse(localStorage.getItem('prefs'))||{};o[k]=v;localStorage.setItem('prefs',JSON.stringify(o))}catch(e){}};
+try{const o=JSON.parse(localStorage.getItem('prefs'));if(o){PREFS.forEach(id=>{const e=$(id);if(o[id]===undefined)return;if(e.type==='checkbox')e.checked=o[id];else e.value=o[id]});flip=!!o.flip;elo();render()}}catch(e){}
+document.addEventListener('change',e=>{const t=e.target;if(PREFS.includes(t.id))savePref(t.id,t.type==='checkbox'?t.checked:t.value)});
+$('flip').addEventListener('click',()=>savePref('flip',flip));
 $('export').onclick=()=>{
   const d={app:'chess-study',version:1};KEYS.forEach(k=>d[k]=localStorage.getItem(k));
   const text=JSON.stringify(d),a=document.createElement('a');
@@ -707,6 +711,39 @@ $('nudge').onclick=()=>{
   say(second?'Hint: play '+x.san+'.':'Hint: look at the lit '+(x.captured?'pieces':'piece')+'. Tap Hint again for the move.');
   render();
 };
+</script>
+<script>
+// Phase 1 fixes: promotion choice, side lines that keep the game, PGN/FEN export, move history for the engine
+function position(){const m=game.history({verbose:true}),c=new Chess(game.header().FEN);return 'position fen '+c.fen()+(m.length?' moves '+m.map(x=>x.from+x.to+(x.promotion||'')).join(' '):'')}
+function askPromo(done){
+  $('promo').innerHTML='';
+  for(const t of 'qrbn'){const b=document.createElement('button');b.className='btn sq '+game.turn();b.style.height='56px';b.innerHTML=svg(t);b.setAttribute('aria-label','promote to '+NAME[t]);b.onclick=()=>{$('promo').innerHTML='';done(t)};$('promo').appendChild(b)}
+}
+let main=null;
+try{main=JSON.parse(localStorage.getItem('main'))}catch(e){}
+const keep=()=>{$('ret').hidden=!main;try{localStorage.setItem('main',JSON.stringify(main))}catch(e){}};
+const forget=()=>{main=null;keep()};
+keep();
+const playBase=play;
+play=function(m){
+  const next=redo[redo.length-1];
+  if($('side').value!==game.turn()&&!mode&&next){
+    if(next.from===m.from&&next.to===m.to&&next.promotion===m.promotion){game.move(redo.pop());sel=null;return analyse()}
+    if(!main){main={start:game.header().FEN,moves:game.history({verbose:true}).concat([...redo].reverse()),ply:game.history().length};keep()}
+  }
+  playBase(m);
+};
+$('ret').onclick=()=>{
+  game=new Chess(main.start);main.moves.slice(0,main.ply).forEach(x=>game.move(x));redo=main.moves.slice(main.ply).reverse();
+  forget();mode=null;sel=null;$('side').value='';analyse();
+};
+const swap=f=>e=>{const g=game;f(e);if(game!==g)forget()};
+['new','load','accept'].forEach(id=>$(id).onclick=swap($(id).onclick));
+$('drill').onchange=swap($('drill').onchange);
+['back','fwd'].forEach(id=>{const f=$(id).onclick;$(id).onclick=()=>{mode=null;$('promo').innerHTML='';f()}});
+const copy=(t,n)=>{$('text').value=t;try{navigator.clipboard.writeText(t).catch(()=>{})}catch(e){}say(n+' is in the text box.')};
+$('fen').onclick=()=>copy(game.fen(),'FEN');
+$('pgn').onclick=()=>{const c=new Chess(game.header().FEN);game.history({verbose:true}).concat([...redo].reverse()).forEach(m=>c.move(m));copy(c.pgn(),'PGN')};
 </script>
 </body>
 </html>
