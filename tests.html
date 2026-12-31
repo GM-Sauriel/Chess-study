@@ -15,7 +15,7 @@
 <script>
 const $=id=>document.getElementById(id),results=[];
 // The app under test shares this storage, so keep a copy and put it back afterwards
-const KEYS=['game','stars','prefs','main','tpl'],saved=KEYS.map(k=>localStorage.getItem(k));
+const KEYS=['game','stars','prefs','main','tpl','match'],saved=KEYS.map(k=>localStorage.getItem(k));
 const T=location.search?1500:40000;
 async function until(f,ms=T){const end=Date.now()+ms;while(Date.now()<end){try{if(f())return true}catch(e){}await new Promise(r=>setTimeout(r,200))}return false}
 async function test(name,fn){let ok=false,why='';try{ok=await fn()}catch(e){why=' ('+e.message+')'}const line=(ok?'✅ ':'❌ ')+name+why;results.push(line);const li=document.createElement('li');li.textContent=line;$('list').append(li)}
@@ -31,6 +31,7 @@ const after=(fen,moves)=>{const c=fen?new Chess(fen):new Chess();moves.split(' '
   await test('Threefold repetition',()=>after(null,'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8').in_threefold_repetition());
   await test('Insufficient material',()=>new Chess('8/8/8/4k3/8/8/4K3/8 w - - 0 1').insufficient_material());
 
+  localStorage.removeItem('match');
   const frame=document.createElement('iframe');frame.src='index.html';document.body.append(frame);
   await new Promise(r=>frame.onload=r);
   const w=frame.contentWindow,run=c=>w.eval(c),el=id=>w.document.getElementById(id);
@@ -46,6 +47,16 @@ const after=(fen,moves)=>{const c=fen?new Chess(fen):new Chess();moves.split(' '
   await test('Engine finds mate in one',()=>{el('hint').checked=true;load('6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1');return until(()=>el('best').textContent.includes('Ra8'))});
   await test('Hint lights the piece, then shows an arrow',()=>{el('nudge').click();const lit=w.document.querySelectorAll('.lit').length;el('nudge').click();return lit>0&&el('arrow').children.length>0});
   await test('Game review grades every move',()=>{load('1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#');el('review').click();return until(()=>el('report').querySelectorAll('button').length>=7,T*2)});
+  const start=o=>{el('tc').value='3+2';el('opp').value=o;el('go').click()};
+  const moves=s=>s.split(' ').forEach(m=>run("play({from:'"+m.slice(0,2)+"',to:'"+m.slice(2)+"'})"));
+  w.confirm=()=>true;
+  await test('Timed game shows clocks and hides analysis',()=>{start('');return el('cw').textContent.includes('3:00')&&w.getComputedStyle(el('bar')).display==='none'});
+  await test('Increment is added after a move',()=>{moves('e2e4');return run('match.t.w')>181000});
+  await test('Checkmate ends the game',()=>{start('');moves('f2f3 e7e5 g2g4 d8h4');return el('task').textContent.includes('Black wins by checkmate')&&run('match')===null});
+  await test('Resigning ends the game',()=>{start('');el('resign').click();return el('task').textContent.includes('resignation')});
+  await test('Running out of time ends the game',()=>{start('');run('match.t.w=1');return until(()=>el('task').textContent.includes('on time'),3000)});
+  await test('Computer replies in a timed game',()=>{start('b');moves('e2e4');return until(()=>run('game.history().length')>=2)});
+  await test('Leaving a computer game restores analysis',()=>{el('resign').click();return run('match')===null&&el('side').value===''});
   frame.remove();
   KEYS.forEach((k,i)=>saved[i]===null?localStorage.removeItem(k):localStorage.setItem(k,saved[i]));
   $('sum').textContent=results.filter(r=>r.startsWith('✅')).length+' of '+results.length+' passed';

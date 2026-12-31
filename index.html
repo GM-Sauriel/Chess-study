@@ -65,14 +65,21 @@ input[type=checkbox]{width:24px;height:24px}
 #msg{font-weight:700}
 .sq.lit{box-shadow:inset 0 0 0 4px #f0a500,inset 0 0 14px 6px #ffd54a;filter:brightness(1.15)}
 @media (orientation:landscape) and (max-height:600px){#wrap{max-width:88vh;margin:0 auto}}
+#clocks{display:flex;justify-content:space-between;font-weight:700;font-size:1.3rem;font-variant-numeric:tabular-nums}
+#clocks[hidden],.row[hidden]{display:none}#min,#inc{width:80px;min-height:44px}#min[hidden],#inc[hidden]{display:none}
+body.match :is(#bar,#best,#why,#info,#grade,#arrow,#nudge,#sol,#back,#fwd,#review,#load,#drill,#ret,#text,#scan,#report,#playrow,.row:has(#cam),label:has(#hint,#side,#time,#lvl,#warn)){display:none!important}
+body.match .sq.warn,body.match .sq.lit{box-shadow:none;filter:none}body.match .sq b{display:none}body.match #moves{pointer-events:none}
 </style>
 </head>
 <body>
 <main>
 <h1>Chess Study Assistant</h1>
 <div id="hud"></div><div id="opening"></div><div id="task" aria-live="polite"></div>
+<div id="clocks" hidden><span id="cw"></span><span id="cb"></span></div>
 <div id="wrap" style="position:relative"><div id="board"></div><svg id="arrow" viewBox="0 0 8 8" aria-hidden="true"></svg></div>
 <div id="promo" class="row"></div><button class="btn" id="ret" hidden>Return to game</button>
+<div class="row" id="playrow"><select id="tc" aria-label="Time control"><option value="1+0">Bullet 1+0</option><option value="3+2" selected>Blitz 3+2</option><option value="10+5">Rapid 10+5</option><option value="30+0">Classical 30+0</option><option value="custom">Custom time</option></select><input id="min" type="number" min="0.5" max="180" value="5" aria-label="Minutes"><input id="inc" type="number" min="0" max="60" value="3" aria-label="Increment in seconds"><select id="opp" aria-label="Opponent"><option value="b">Computer, I play White</option><option value="w">Computer, I play Black</option><option value="">Two players</option></select><button class="btn" id="go">Start game</button></div>
+<div class="row" id="matchrow" hidden><button class="btn" id="draw">Offer draw</button><button class="btn" id="resign">Resign</button></div>
 <div id="bar" title="White’s share of the advantage"><div id="fill"></div></div>
 <div id="grade" aria-live="polite"></div>
 <div id="best" aria-live="polite">Loading engine…</div>
@@ -744,6 +751,75 @@ $('drill').onchange=swap($('drill').onchange);
 const copy=(t,n)=>{$('text').value=t;try{navigator.clipboard.writeText(t).catch(()=>{})}catch(e){}say(n+' is in the text box.')};
 $('fen').onclick=()=>copy(game.fen(),'FEN');
 $('pgn').onclick=()=>{const c=new Chess(game.header().FEN);game.history({verbose:true}).concat([...redo].reverse()).forEach(m=>c.move(m));copy(c.pgn(),'PGN')};
+</script>
+<script>
+// Timed games: clocks, resign, draw offers, and no analysis until the game ends
+let match=null;
+const fmt=ms=>{const s=Math.max(0,Math.ceil(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const colour=c=>c==='w'?'White':'Black';
+function result(){
+  if(game.in_checkmate())return colour(game.turn()==='w'?'b':'w')+' wins by checkmate';
+  if(game.in_stalemate())return 'Draw by stalemate';
+  if(game.in_threefold_repetition())return 'Draw by repetition';
+  if(game.insufficient_material())return 'Draw by insufficient material';
+  if(game.in_draw())return 'Draw by the fifty-move rule';
+}
+function tick(){
+  if(!match)return;
+  const turn=game.turn(),left={...match.t};left[turn]-=Date.now()-match.last;
+  $('cw').textContent='White '+fmt(left.w);$('cb').textContent='Black '+fmt(left.b);
+  if(left[turn]<=0){
+    const o=turn==='w'?'b':'w',bare=!game.board().flat().some(p=>p&&p.color===o&&p.type!=='k');
+    return finishGame(bare?'Draw: time ran out, but the opponent has only a king':colour(o)+' wins on time');
+  }
+  localStorage.setItem('match',JSON.stringify({...match,t:left}));
+}
+setInterval(tick,200);
+function enter(){
+  document.body.classList.add('match');$('clocks').hidden=false;$('matchrow').hidden=false;
+  $('side').value=match.bot;$('time').value=match.think;$('hint').checked=false;flip=match.bot==='w';match.last=Date.now();
+  analyse();tick();
+}
+function finishGame(text){
+  if(!match)return;
+  const p=match.prev;match=null;localStorage.removeItem('match');
+  document.body.classList.remove('match');$('matchrow').hidden=true;$('side').value='';$('time').value=p.time;$('hint').checked=p.hint;
+  analyse();if(text)say(text+'. Tap Review game to analyse it.');
+}
+const newGame=$('new').onclick;
+$('new').onclick=e=>{finishGame();$('clocks').hidden=true;newGame(e)};
+$('go').onclick=()=>{
+  finishGame();$('new').onclick();
+  let [min,inc]=$('tc').value==='custom'?[+$('min').value||5,+$('inc').value||0]:$('tc').value.split('+').map(Number);
+  min=Math.min(180,Math.max(.5,min));inc=Math.min(60,Math.max(0,inc));
+  const per=(min*60+40*inc)/80*1000,think=[10000,4000,1500].find(v=>v<=per)||500;
+  match={t:{w:min*60000,b:min*60000},inc:inc*1000,bot:$('opp').value,think,prev:{time:$('time').value,hint:$('hint').checked}};
+  enter();say('Game on. Analysis and hints are off until it ends.');scrollTo({top:0});
+};
+const clockPlay=play;
+play=function(m){
+  if(!match)return clockPlay(m);
+  const mover=game.turn(),n=game.history().length,used=Date.now()-match.last;
+  if(match.t[mover]<=used)return tick();
+  clockPlay(m);
+  if(game.history().length===n)return;
+  match.t[mover]+=match.inc-used;match.last=Date.now();
+  const r=result();if(r)finishGame(r);else tick();
+};
+$('resign').onclick=()=>{
+  if(!match||!confirm('Resign this game?'))return;
+  finishGame(colour(match.bot||(game.turn()==='w'?'b':'w'))+' wins by resignation');
+};
+$('draw').onclick=()=>{
+  if(!match)return;
+  if(!match.bot){if(confirm('A draw is offered. Does the other player accept?'))finishGame('Draw by agreement');return}
+  const edge=(seen[game.fen()]||{}).v*(match.bot==='w'?1:-1);
+  if(game.history().length>=40&&edge<=30)finishGame('Draw by agreement');else say('The computer declines the draw.');
+};
+const custom=()=>$('min').hidden=$('inc').hidden=$('tc').value!=='custom';
+$('tc').onchange=custom;custom();
+try{match=JSON.parse(localStorage.getItem('match'))}catch(e){}
+if(match)enter();
 </script>
 </body>
 </html>
