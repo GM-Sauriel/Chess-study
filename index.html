@@ -67,8 +67,9 @@ input[type=checkbox]{width:24px;height:24px}
 @media (orientation:landscape) and (max-height:600px){#wrap{max-width:88vh;margin:0 auto}}
 #clocks{display:flex;justify-content:space-between;font-weight:700;font-size:1.3rem;font-variant-numeric:tabular-nums}
 #clocks[hidden],.row[hidden]{display:none}#min,#inc{width:80px;min-height:44px}#min[hidden],#inc[hidden]{display:none}
-body.match :is(#bar,#best,#why,#info,#grade,#arrow,#nudge,#sol,#back,#fwd,#review,#load,#drill,#ret,#text,#scan,#report,#playrow,.row:has(#cam),label:has(#hint,#side,#time,#lvl,#warn)){display:none!important}
+body.match :is(#bar,#best,#why,#info,#grade,#arrow,#nudge,#sol,#back,#fwd,#review,#load,#drill,#ret,#lines,#exbar,label:has(#depth),#text,#scan,#report,#playrow,.row:has(#cam),label:has(#hint,#side,#time,#lvl,#warn)){display:none!important}
 body.match .sq.warn,body.match .sq.lit{box-shadow:none;filter:none}body.match .sq b{display:none}body.match #moves{pointer-events:none}
+#lines .btn{display:block;width:100%;margin:4px 0;text-align:left}#report h3{margin:12px 0 4px}
 </style>
 </head>
 <body>
@@ -76,6 +77,7 @@ body.match .sq.warn,body.match .sq.lit{box-shadow:none;filter:none}body.match .s
 <h1>Chess Study Assistant</h1>
 <div id="hud"></div><div id="opening"></div><div id="task" aria-live="polite"></div>
 <div id="clocks" hidden><span id="cw"></span><span id="cb"></span></div>
+<div id="exbar" class="row" hidden><span>Replaying a line: use Back and Forward.</span><button class="btn" id="exit">Back to my game</button></div>
 <div id="wrap" style="position:relative"><div id="board"></div><svg id="arrow" viewBox="0 0 8 8" aria-hidden="true"></svg></div>
 <div id="promo" class="row"></div><button class="btn" id="ret" hidden>Return to game</button>
 <div class="row" id="playrow"><select id="tc" aria-label="Time control"><option value="1+0">Bullet 1+0</option><option value="3+2" selected>Blitz 3+2</option><option value="10+5">Rapid 10+5</option><option value="30+0">Classical 30+0</option><option value="custom">Custom time</option></select><input id="min" type="number" min="0.5" max="180" value="5" aria-label="Minutes"><input id="inc" type="number" min="0" max="60" value="3" aria-label="Increment in seconds"><select id="opp" aria-label="Opponent"><option value="b">Computer, I play White</option><option value="w">Computer, I play Black</option><option value="">Two players</option></select><button class="btn" id="go">Start game</button></div>
@@ -85,12 +87,14 @@ body.match .sq.warn,body.match .sq.lit{box-shadow:none;filter:none}body.match .s
 <div id="best" aria-live="polite">Loading engine…</div>
 <div id="why"></div>
 <div id="info"></div>
+<div id="lines"></div>
 <div id="moves"></div>
 <div class="row">
 <button class="btn" id="nudge">Hint</button><button class="btn" id="sol">Solution</button><button class="btn" id="back">Back</button><button class="btn" id="fwd">Forward</button><button class="btn" id="flip">Flip</button><button class="btn" id="new">New game</button>
 </div>
 <div class="row">
 <label>Engine plays <select id="side"><option value="">neither</option><option value="b">Black</option><option value="w">White</option></select></label>
+<label>Depth <select id="depth"><option value="">Auto</option><option>10</option><option>14</option><option>18</option><option>22</option></select></label>
 <label>Think <select id="time"><option value="500">0.5 s</option><option value="1500" selected>1.5 s</option><option value="4000">4 s</option><option value="10000">10 s</option><option value="30000">30 s</option></select></label>
 <label><input type="checkbox" id="hint" checked> Show best move</label>
 </div>
@@ -233,7 +237,7 @@ function analyse(){
   send('setoption name MultiPV value '+(bot?1:8));
   send('setoption name Skill Level value '+(bot?Math.round(($('lvl').value-1)*20/19):20));
   send(position());
-  send(bot&&$('lvl').value<20?'go depth '+$('lvl').value:'go movetime '+$('time').value);
+  send(bot&&$('lvl').value<20?'go depth '+$('lvl').value:!bot&&$('depth').value?'go depth '+$('depth').value:'go movetime '+$('time').value);
 }
 function line(pv){
   const c=new Chess(game.fen());
@@ -289,7 +293,7 @@ function step(){
   send('setoption name MultiPV value 2');
   send('setoption name Skill Level value 20');
   send('position fen '+rev.fens[i]);
-  send('go movetime 800');
+  send($('depth').value?'go depth '+$('depth').value:'go movetime 800');
 }
 const TAGS=[['Brilliant','!!','#1aa39a'],['Great','!','#4a7fd0'],['Best','','#5b9b33'],['Good','','#93a3b1'],['Inaccuracy','?!','#e3ad2c'],['Mistake','?','#e07b24'],['Blunder','??','#cf3a3a']];
 function finish(){
@@ -820,6 +824,120 @@ const custom=()=>$('min').hidden=$('inc').hidden=$('tc').value!=='custom';
 $('tc').onchange=custom;custom();
 try{match=JSON.parse(localStorage.getItem('match'))}catch(e){}
 if(match)enter();
+</script>
+<script>
+// Phase 3: grading, full review, tutor lines, line replay and training
+const CLASS={Brilliant:['!!','#1aa39a'],Great:['!','#4a7fd0'],Best:['','#5b9b33'],Excellent:['','#7cb342'],Good:['','#93a3b1'],Inaccuracy:['?!','#e3ad2c'],Mistake:['?','#e07b24'],'Missed win':['×','#c2410c'],Blunder:['??','#cf3a3a']};
+const fv=v=>Math.abs(v)>=1e4?(v>0?'White mates':'Black mates'):(v>0?'+':'')+(v/100).toFixed(2);
+grade=function(fen,m,a,after,prev){
+  const s=m.color==='w'?1:-1,wb=chance(a.v)*s,wa=chance(after)*s,found=a.best===m.from+m.to+(m.promotion||''),loss=found?0:wb-wa;
+  const only=a.v2!=null&&wb-chance(a.v2)*s>=.2&&!(prev&&prev.captured&&m.to===prev.to);
+  const name=(found||loss<.04)&&wa>-.2&&isSac(fen,m)?'Brilliant':found?(only?'Great':'Best'):wb>=.5&&wa<.2?'Missed win':loss<.04?'Excellent':loss<.1?'Good':loss<.2?'Inaccuracy':loss<.3?'Mistake':'Blunder';
+  const [mark,color]=CLASS[name],alt=!found&&a.best&&new Chess(fen).move(uci(a.best));
+  const note=name==='Brilliant'||name==='Great'?' It '+why(fen,m)+(only?'; no other move was nearly as good':'')+'.':found?' The engine’s first choice.':loss<.04?' Nearly as strong as the best move.':alt?' Better was '+alt.san+': it '+why(fen,alt)+'.':'';
+  return {name,mark,color,found,text:m.san+mark+' · '+name+' ('+fv(a.v)+' → '+fv(after)+').'+note};
+};
+function el2(parent,tag,text,fn){const e=document.createElement(tag);e.textContent=text||'';if(fn){e.className='btn';e.onclick=fn}parent.appendChild(e);return e}
+const avg=a=>a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length)+'%':'–';
+const phaseOf=(fen,i)=>[...fen.split(' ')[0]].reduce((a,c)=>a+({n:3,b:3,r:5,q:9}[c.toLowerCase()]||0),0)<=14?'Endgame':i<20?'Opening':'Middlegame';
+let ex=null,mark=null;
+function explore(fen,pv){
+  leave();ex={g:game,r:redo,m:main};
+  const g=new Chess(fen),moves=[];
+  for(const u of pv.slice(0,8)){const m=g.move(uci(u));if(!m)break;moves.push(m)}
+  while(g.undo());
+  game=g;redo=moves.reverse();sel=null;mode=null;mark=null;$('side').value='';$('exbar').hidden=false;analyse();scrollTo({top:0});
+}
+function leave(){if(!ex)return;game=ex.g;redo=ex.r;main=ex.m;ex=null;sel=null;keep();$('exbar').hidden=true;analyse()}
+function show(fens,moves,i,best){
+  leave();game=new Chess(fens[0]);moves.slice(0,i).forEach(x=>game.move(x));redo=moves.slice(i).reverse();sel=null;$('side').value='';
+  mark={fen:game.fen(),moves:[[moves[i],'#dc2626']].concat(best?[[best,'#2563eb']]:[])};
+  analyse();scrollTo({top:0,behavior:'smooth'});
+}
+function train(box,bad,key){
+  let w;try{w=JSON.parse(localStorage.getItem('weak'))}catch(e){}
+  w=w||{seen:[],n:{}};
+  if(!w.seen.includes(key)){
+    w.seen=[...w.seen,key].slice(-50);
+    bad.forEach(t=>{w.n[t.ph]=(w.n[t.ph]||0)+1;if(t.name==='Missed win')w.n['Converting wins']=(w.n['Converting wins']||0)+1});
+    try{localStorage.setItem('weak',JSON.stringify(w))}catch(e){}
+  }
+  const top=Object.entries(w.n).sort((a,b)=>b[1]-a[1])[0];
+  el2(box,'h3','Your training');
+  if(!top)return el2(box,'p','No weak spot found yet. Keep reviewing your games.');
+  el2(box,'p','Most slips across '+w.seen.length+' reviewed game(s): '+top[0]+' ('+top[1]+').');
+  if(bad.length)el2(box,'button','Solve puzzles from this game ('+bad.length+')',()=>{leave();quiz(bad,0)});
+  const line=LINES.find(l=>l[0]===opening());
+  if(top[0]==='Opening'&&line&&line[1].split(' ').length>2)el2(box,'button','Practise the '+line[0],()=>{leave();practise(line[0],line[1].split(' '))});
+  if(top[0]==='Endgame'||top[0]==='Converting wins')el2(box,'button','Practise mating with a rook',()=>{$('drill').value='m1';$('drill').onchange()});
+}
+finish=function(){
+  const {moves,fens,out,pv=[]}=rev;rev=null;
+  const box=$('report');box.textContent='';
+  const acc={w:[],b:[]},count={w:{},b:{}},phases={},bad=[],rows=[];
+  moves.forEach((m,i)=>{
+    const s=m.color==='w'?1:-1,r=grade(fens[i],m,out[i],out[i+1].v,moves[i-1]);
+    const loss=r.found?0:Math.max(0,(chance(out[i].v)-chance(out[i+1].v))*s),ph=phaseOf(fens[i],i);
+    const a=Math.max(0,Math.min(100,103.17*Math.exp(-2.177*loss)-3.17));
+    acc[m.color].push(a);count[m.color][r.name]=(count[m.color][r.name]||0)+1;
+    (phases[ph]||(phases[ph]={w:[],b:[]}))[m.color].push(a);
+    const best=out[i].best&&new Chess(fens[i]).move(uci(out[i].best)),label=fens[i].split(' ')[5]+(m.color==='w'?'. ':'… ');
+    let reply='';
+    if(loss>=.1&&out[i+1].best){const x=new Chess(fens[i+1]).move(uci(out[i+1].best));if(x)reply=' It allows '+x.san+', which '+why(fens[i+1],x)+'.'}
+    const go=()=>show(fens,moves,i,r.found?null:best);
+    if(loss>=.1)bad.push({loss,ph,go,text:label+m.san+r.mark,name:r.name,fen:fens[i],best:out[i].best});
+    rows.push({text:label+r.text+reply,color:r.color,go,line:!r.found&&pv[i]&&(()=>explore(fens[i],pv[i]))});
+  });
+  el2(box,'h3','Game summary');
+  el2(box,'p','Accuracy (estimate): White '+avg(acc.w)+', Black '+avg(acc.b)+'.');
+  for(const p of ['Opening','Middlegame','Endgame'])if(phases[p])el2(box,'div',p+': White '+avg(phases[p].w)+', Black '+avg(phases[p].b));
+  const list=c=>Object.entries(count[c]).map(([k,n])=>n+' '+k).join(', ')||'no moves';
+  el2(box,'p','White: '+list('w')+'. Black: '+list('b')+'.');
+  if(bad.length){el2(box,'b','Turning points');[...bad].sort((a,b)=>b.loss-a.loss).slice(0,3).forEach(t=>el2(box,'button',t.text+' · '+t.name,t.go))}
+  train(box,bad,fens[fens.length-1]);
+  el2(box,'h3','Every move');
+  el2(box,'p','Tap a move: red arrow is what was played, blue is better. Grades compare winning chances before and after.');
+  rows.forEach(r=>{const d=el2(box,'div');d.style.cssText='border-left:6px solid '+r.color+';padding-left:6px;margin:8px 0';el2(d,'button',r.text,r.go);if(r.line)el2(d,'button','Replay the best line',r.line)});
+  analyse();
+};
+// Tutor: verdict, threats and three candidate lines, all taken from the engine and the position
+function panel(){
+  const box=$('lines');box.textContent='';
+  const top=((seen[game.fen()]||{}).top||[]).slice(0,3).filter(Boolean),fen=game.fen();
+  if(!shown()||!top.length)return;
+  const v=top[0].cp,who=v>0?'White':'Black',a=Math.abs(v);
+  el2(box,'b',(a>=1e4?who+' has a forced mate':a<50?'The position is about equal':who+(a<150?' is slightly better':a<400?' is clearly better':' is winning'))+' ('+fv(v)+').');
+  const hang=loose().filter(q=>game.get(q)&&game.get(q).color===game.turn());
+  if(hang.length)el2(box,'div','Watch out: '+hang.map(q=>'your '+NAME[game.get(q).type]+' on '+q).join(' and ')+' can be taken.');
+  top.forEach((t,i)=>{
+    const m=new Chess(fen).move(uci(t.u));if(!m||!t.pv)return;
+    el2(box,'div',(i+1)+'. '+m.san+' ('+fv(t.cp)+'): it '+why(fen,m)+'. Line: '+line(t.pv));
+    el2(box,'button','Replay line '+(i+1),()=>explore(fen,t.pv));
+  });
+}
+const showPrev=showBest;showBest=function(){showPrev();panel()};
+const analysePrev=analyse;analyse=function(){$('lines').textContent='';analysePrev()};
+const linePrev=onLine;
+onLine=function(l){
+  if(rev&&busy&&!stale){const x=l.match(/ multipv 1 score .* pv (.+)/);if(x)(rev.pv||(rev.pv=[]))[rev.out.length]=x[1].split(' ')}
+  linePrev(l);
+};
+const stepPrev=step;step=function(){stepPrev();if(rev&&!$('report').querySelector('button'))el2($('report'),'button','Cancel analysis',()=>analyse())};
+const arrowPrev=arrow;
+arrow=function(){
+  if(!mark||mark.fen!==game.fen())return arrowPrev();
+  $('arrow').innerHTML=mark.moves.map(([m,c])=>{
+    const xy=q=>{const f=q.charCodeAt(0)-97,r=8-q[1];return flip?[7.5-f,7.5-r]:[f+.5,r+.5]},[a,b]=xy(m.from),[x,y]=xy(m.to),d=Math.hypot(x-a,y-b),u=(x-a)/d,v=(y-b)/d,px=x-u*.42,py=y-v*.42;
+    return `<path d="M${a} ${b}L${px} ${py}" stroke="${c}" stroke-width=".14"/><path fill="${c}" d="M${x} ${y}L${px-v*.24} ${py+u*.24}L${px+v*.24} ${py-u*.24}Z"/>`;
+  }).join('');
+};
+const renderPrev=render;
+render=function(){renderPrev();if(ex){try{localStorage.setItem('game',JSON.stringify({p:ex.g.pgn(),r:ex.r}))}catch(e){}}};
+['new','load','review','go'].forEach(id=>{const f=$(id).onclick;$(id).onclick=e=>{leave();mark=null;f(e)}});
+const drillPrev=$('drill').onchange;$('drill').onchange=e=>{leave();mark=null;drillPrev(e)};
+$('exit').onclick=leave;
+try{const d=JSON.parse(localStorage.getItem('prefs')).depth;if(d)$('depth').value=d}catch(e){}
+$('depth').onchange=()=>{savePref('depth',$('depth').value);analyse()};
 </script>
 </body>
 </html>

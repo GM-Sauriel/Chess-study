@@ -15,7 +15,7 @@
 <script>
 const $=id=>document.getElementById(id),results=[];
 // The app under test shares this storage, so keep a copy and put it back afterwards
-const KEYS=['game','stars','prefs','main','tpl','match'],saved=KEYS.map(k=>localStorage.getItem(k));
+const KEYS=['game','stars','prefs','main','tpl','match','weak'],saved=KEYS.map(k=>localStorage.getItem(k));
 const T=location.search?1500:40000;
 async function until(f,ms=T){const end=Date.now()+ms;while(Date.now()<end){try{if(f())return true}catch(e){}await new Promise(r=>setTimeout(r,200))}return false}
 async function test(name,fn){let ok=false,why='';try{ok=await fn()}catch(e){why=' ('+e.message+')'}const line=(ok?'✅ ':'❌ ')+name+why;results.push(line);const li=document.createElement('li');li.textContent=line;$('list').append(li)}
@@ -57,6 +57,13 @@ const after=(fen,moves)=>{const c=fen?new Chess(fen):new Chess();moves.split(' '
   await test('Running out of time ends the game',()=>{start('');run('match.t.w=1');return until(()=>el('task').textContent.includes('on time'),3000)});
   await test('Computer replies in a timed game',()=>{start('b');moves('e2e4');return until(()=>run('game.history().length')>=2)});
   await test('Leaving a computer game restores analysis',()=>{el('resign').click();return run('match')===null&&el('side').value===''});
+  const btn=(box,text)=>[...el(box).querySelectorAll('button')].find(x=>x.textContent.includes(text));
+  await test('Depth setting is respected',()=>{el('depth').value='10';el('hint').checked=true;load('1. e4 e5 *');return until(()=>el('info').textContent.includes('depth 10'))});
+  await test('Tutor shows candidate lines',()=>until(()=>btn('lines','Replay line 3')));
+  await test('Replaying a line keeps the game',()=>{btn('lines','Replay line 1').click();el('fwd').click();el('exit').click();return run('game.history().length')===2});
+  await test('Review gives accuracy and finds the blunder',()=>{el('depth').value='';load('1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#');el('review').click();return until(()=>el('report').textContent.includes('Accuracy')&&btn('report','Blunder'),T*2)});
+  await test('Showing a blunder draws two arrows',()=>{btn('report','Blunder').click();return el('arrow').children.length===4});
+  await test('Analysis can be cancelled',async()=>{el('review').click();if(!await until(()=>btn('report','Cancel analysis')))return false;btn('report','Cancel analysis').click();return run('rev')===null});
   frame.remove();
   KEYS.forEach((k,i)=>saved[i]===null?localStorage.removeItem(k):localStorage.setItem(k,saved[i]));
   $('sum').textContent=results.filter(r=>r.startsWith('✅')).length+' of '+results.length+' passed';
