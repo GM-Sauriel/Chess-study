@@ -161,7 +161,7 @@ function why(fen,mv){
   }
   if('nb'.includes(m.piece)&&m.from[1]===(me==='w'?'1':'8'))out.push('develops the '+NAME[m.piece]);
   if('pn'.includes(m.piece)&&/^[de][45]$/.test(m.to))out.push('fights for the center');
-  if(m.piece==='r'&&![1,2,3,4,5,6,7,8].some(r=>{const p=c.get(m.to[0]+r);return p&&p.type==='p'&&p.color===me}))out.push('puts the rook on an open file');
+  if(m.piece==='r'&&![1,2,3,4,5,6,7,8].some(r=>{const p=c.get(m.to[0]+r);return p&&p.type==='p'&&p.color===me}))out.push('puts the rook on an open or half-open file');
   if(isSac(fen,mv))out.push('offers material the engine judges worth it');
   return out.length?out.join(', ').replace(/, ([^,]*)$/,' and $1'):'quietly improves the position';
 }
@@ -938,6 +938,130 @@ const drillPrev=$('drill').onchange;$('drill').onchange=e=>{leave();mark=null;dr
 $('exit').onclick=leave;
 try{const d=JSON.parse(localStorage.getItem('prefs')).depth;if(d)$('depth').value=d}catch(e){}
 $('depth').onchange=()=>{savePref('depth',$('depth').value);analyse()};
+</script>
+<script>
+// Verified grading: the played move is scored from the same position, at the same depth, as the best move
+const wc=v=>v>9000?1:v<-9000?-1:2/(1+Math.exp(-0.00368208*v))-1;
+const ev=v=>Math.abs(v)>9000?(v>0?'White':'Black')+' mates in '+(10000-Math.abs(v)):(v>0?'+':'')+(v/100).toFixed(2);
+const uciOf=m=>m.from+m.to+(m.promotion||''),VALUE={p:1,n:3,b:3,r:5,q:9,k:99},TOP=['Best','Great','Brilliant'];
+// Full exchange count on one square, using legal captures only
+function swapOff(c,sq){
+  const caps=c.moves({verbose:true}).filter(m=>m.to===sq).sort((a,b)=>VALUE[a.piece]-VALUE[b.piece]);
+  if(!caps.length)return 0;
+  const m=c.move(caps[0]),gain=VALUE[m.captured]-swapOff(c,sq);c.undo();return Math.max(0,gain);
+}
+isSac=function(fen,mv){const c=new Chess(fen),m=c.move(mv);if(!m||m.piece==='p')return false;return (VALUE[m.captured]||0)-swapOff(c,m.to)<=-2};
+// Scores are from the mover's side; mate in N is +-(10000-N)
+function classify(x){
+  const a=x.bestScore,b=x.playedScore,found=x.played===x.best||b>=a,loss=found?0:wc(a)-wc(b);
+  const only=x.secondScore!=null&&wc(a)-wc(x.secondScore)>=.2&&!x.recapture;
+  if(x.sacrifice&&loss<.02&&wc(b)>-.2&&!(x.secondScore!=null&&wc(x.secondScore)>=.9))return 'Brilliant';
+  if(found)return only?'Great':'Best';
+  if(b<-9000&&a>-9000)return wc(a)<-.9?'Inaccuracy':'Blunder';
+  if(a>=9995&&b<=9000&&b>-200)return 'Missed win';
+  if(wc(a)>=.5&&wc(b)<.2&&wc(b)>-.2)return 'Missed win';
+  return loss<.04?'Excellent':loss<.1?'Good':loss<.2?'Inaccuracy':loss<.3?'Mistake':'Blunder';
+}
+let job=null,runId=0,checked='';const cache={};
+function search(cmds){return new Promise(res=>{if(job)job.res(null);job={res,cmds,lines:{}};if(busy){stale=true;send('stop')}else startJob()})}
+function startJob(){busy=true;job.cmds.forEach(send)}
+const replay=(start,moves,i)=>{const c=new Chess(start);moves.slice(0,i).forEach(m=>c.move(m));return c};
+async function gradeAt(start,moves,i,depth,fresh){
+  const m=moves[i],played=uciOf(m),key=[start,depth,...moves.slice(0,i+1).map(uciOf)].join();
+  if(cache[key])return cache[key];
+  const fen=replay(start,moves,i).fen(),pos='position fen '+new Chess(start).fen()+(i?' moves '+moves.slice(0,i).map(uciOf).join(' '):'');
+  const top=await search([...(fresh?['ucinewgame']:[]),'setoption name Skill Level value 20','setoption name MultiPV value 2',pos,'go depth '+depth]);
+  if(!top||!top[1])return null;
+  let mine=[top[1],top[2]].find(l=>l&&l.pv[0]===played);
+  if(!mine){const only=await search(['setoption name MultiPV value 1',pos,'go depth '+depth+' searchmoves '+played]);if(!only||!only[1])return null;mine=only[1]}
+  const r={fen,m,best:top[1].pv[0],bestScore:top[1].score,secondScore:top[2]?top[2].score:null,playedScore:mine.score,bestPv:top[1].pv,playedPv:mine.pv};
+  r.name=classify({...r,played,sacrifice:isSac(fen,m),recapture:i>0&&!!moves[i-1].captured&&m.to===moves[i-1].to});
+  return cache[key]=r;
+}
+function explain(r){
+  const m=r.m,s=m.color==='w'?1:-1,head=m.san+CLASS[r.name][0]+' · '+r.name;
+  if(TOP.includes(r.name))return head+' ('+ev(r.bestScore*s)+'). It '+why(r.fen,m)+(r.name==='Great'?'; no other move was nearly as good':'')+'.';
+  let t=head+' (best '+ev(r.bestScore*s)+', this move '+ev(r.playedScore*s)+').';
+  if(r.name==='Excellent')return t+' Nearly as strong as the best move.';
+  const best=new Chess(r.fen).move(uci(r.best));if(best)t+=' Better was '+best.san+': it '+why(r.fen,best)+'.';
+  const c=new Chess(r.fen);c.move(m);const after=c.fen(),reply=r.playedPv[1]&&c.move(uci(r.playedPv[1]));
+  if(reply&&r.name!=='Good')t+=' After '+m.san+', the reply '+reply.san+' '+why(after,reply)+'.';
+  return t;
+}
+const depthNow=()=>+$('depth').value||16;
+async function review(){
+  if(!ready)return say('The engine is still loading. Try again in a moment.');
+  const start=game.header().FEN,moves=game.history({verbose:true}).concat([...redo].reverse()),box=$('report');
+  if(!moves.length)return say('Play or load a game first.');
+  const id=++runId,depth=depthNow(),recs=[];
+  for(let i=0;i<moves.length;i++){
+    box.textContent='Analysing move '+(i+1)+' of '+moves.length+' at depth '+depth+'…';
+    el2(box,'button','Cancel analysis',()=>{runId++;analyse();box.textContent=''});
+    const r=await gradeAt(start,moves,i,depth,i===0);
+    if(!r||id!==runId){if(id===runId)box.textContent='Analysis stopped. Tap Review game to start again.';return}
+    recs.push(r);
+  }
+  report(recs,moves,depth);
+}
+function report(recs,moves,depth){
+  const box=$('report');box.textContent='';
+  const fens=recs.map(r=>r.fen),acc={w:[],b:[]},count={w:{},b:{}},phases={},bad=[],rows=[];
+  recs.forEach((r,i)=>{
+    const m=r.m,good=TOP.includes(r.name),loss=good?0:Math.max(0,wc(r.bestScore)-wc(r.playedScore)),ph=phaseOf(r.fen,i);
+    const a=Math.max(1,Math.min(100,103.1668*Math.exp(-0.04354*50*loss)-3.1669));
+    acc[m.color].push(a);count[m.color][r.name]=(count[m.color][r.name]||0)+1;
+    (phases[ph]||(phases[ph]={w:[],b:[]}))[m.color].push(a);
+    const best=new Chess(r.fen).move(uci(r.best)),label=r.fen.split(' ')[5]+(m.color==='w'?'. ':'… ');
+    const go=()=>show(fens,moves,i,good?null:best);
+    if(loss>=.1)bad.push({loss,ph,go,text:label+m.san+CLASS[r.name][0],name:r.name,fen:r.fen,best:r.best});
+    rows.push({r,text:label+explain(r),color:CLASS[r.name][1],go,best:!good,after:loss>=.1});
+  });
+  const game_=l=>l.length?Math.round((l.reduce((a,b)=>a+b,0)/l.length+l.length/l.reduce((a,b)=>a+1/b,0))/2)+'%':'–';
+  el2(box,'h3','Game summary');
+  el2(box,'p','Accuracy (estimate): White '+game_(acc.w)+', Black '+game_(acc.b)+'. Engine depth '+depth+'.');
+  for(const p of ['Opening','Middlegame','Endgame'])if(phases[p])el2(box,'div',p+': White '+game_(phases[p].w)+', Black '+game_(phases[p].b));
+  const list=c=>Object.entries(count[c]).map(([k,n])=>n+' '+k).join(', ')||'no moves';
+  el2(box,'p','White: '+list('w')+'. Black: '+list('b')+'.');
+  if(bad.length){el2(box,'b','Turning points');[...bad].sort((a,b)=>b.loss-a.loss).slice(0,3).forEach(t=>el2(box,'button',t.text+' · '+t.name,t.go))}
+  train(box,bad,replay(fens[0],moves,moves.length).fen());
+  el2(box,'h3','Every move');
+  el2(box,'p','Tap a move: red arrow is what was played, blue is better.');
+  rows.forEach(x=>{const d=el2(box,'div');d.style.cssText='border-left:6px solid '+x.color+';padding-left:6px;margin:8px 0';el2(d,'button',x.text,x.go);if(x.best)el2(d,'button','Replay the best line',()=>explore(x.r.fen,x.r.bestPv));if(x.after)el2(d,'button','Replay what happens',()=>explore(x.r.fen,x.r.playedPv))});
+  analyse();
+}
+// Live grades use the same method, once the engine is free
+lastGrade=function(){};
+async function verifyLast(){
+  if(job||mode||match||ex)return;
+  const h=game.history({verbose:true});let i=h.length-1;
+  if(i>=0&&h[i].color===$('side').value)i--;
+  if(i<0)return;
+  const start=game.header().FEN,depth=depthNow(),key=[start,depth,...h.slice(0,i+1).map(uciOf)].join();
+  if(key===checked&&$('grade').textContent)return;
+  checked=key;$('grade').textContent='Checking '+h[i].san+'…';
+  const r=await gradeAt(start,h,i,depth);
+  if(!r){checked='';return}
+  const [mk,color]=CLASS[r.name];
+  $('grade').textContent=explain(r);$('grade').style.borderColor=color;
+  badge={k:key,to:h[i].to,p:h[i].color,n:i+1,color,mark:mk||(r.name==='Best'?'★':'✓')};
+  if(TOP.includes(r.name)&&!$('hint').checked&&!done.has(key)){done.add(key);win(1)}
+  render();
+}
+const jobLine=onLine;
+onLine=function(l){
+  if(job){
+    if(stale){if(l.startsWith('bestmove')){stale=false;busy=false;startJob()}return}
+    if(l.startsWith('bestmove')){const j=job;job=null;busy=false;j.res(j.lines);return}
+    const x=!l.includes('bound')&&l.match(/ multipv (\d+) score (cp|mate) (-?\d+).* pv (.+)/);
+    if(x)job.lines[x[1]]={score:x[2]==='mate'?Math.sign(x[3])*(10000-Math.abs(x[3])):+x[3],pv:x[4].split(' ')};
+    return;
+  }
+  jobLine(l);
+  if(l.startsWith('bestmove')&&!busy)verifyLast();
+};
+const jobAnalyse=analyse;
+analyse=function(){if(job){const j=job;job=null;j.res(null)}jobAnalyse();if(ready&&!busy&&game.game_over())verifyLast()};
+$('review').onclick=()=>{leave();mark=null;clearTimeout(timer);mode=null;$('side').value='';review()};
 </script>
 </body>
 </html>
