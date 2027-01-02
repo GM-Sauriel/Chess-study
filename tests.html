@@ -8,7 +8,7 @@
 </head>
 <body>
 <h1>Self-test</h1>
-<p id="sum">Running, several minutes. Keep this screen open…</p>
+<p id="sum">Running, about five minutes or more. Keep this screen open…</p>
 <button id="copy" disabled>Copy results</button>
 <ul id="list"></ul>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
@@ -18,7 +18,7 @@ const $=id=>document.getElementById(id),results=[];
 const KEYS=['game','stars','prefs','main','tpl','match','weak'],saved=KEYS.map(k=>localStorage.getItem(k));
 const T=location.search?1500:40000;
 async function until(f,ms=T){const end=Date.now()+ms;while(Date.now()<end){try{if(f())return true}catch(e){}await new Promise(r=>setTimeout(r,200))}return false}
-async function test(name,fn){let ok=false,why='';try{ok=await fn()}catch(e){why=' ('+e.message+')'}const line=(ok?'✅ ':'❌ ')+name+why;results.push(line);const li=document.createElement('li');li.textContent=line;$('list').append(li)}
+async function test(name,fn){let ok=false,why='';try{ok=await fn()}catch(e){why=' ('+e.message+')'}const line=(ok?'✅ ':'❌ ')+name+(typeof ok==='string'?' | '+ok:'')+why;results.push(line);const li=document.createElement('li');li.textContent=line;$('list').append(li)}
 const after=(fen,moves)=>{const c=fen?new Chess(fen):new Chess();moves.split(' ').forEach(m=>{if(!c.move(m,{sloppy:true}))throw Error('move '+m)});return c};
 (async()=>{
   const CDN='https://cdnjs.cloudflare.com/ajax/libs/';
@@ -63,25 +63,33 @@ const after=(fen,moves)=>{const c=fen?new Chess(fen):new Chess();moves.split(' '
   await test('Replaying a line keeps the game',()=>{btn('lines','Replay line 1').click();el('fwd').click();el('exit').click();return run('game.history().length')===2});
   await test('Review gives accuracy and finds the blunder',()=>{el('depth').value='';load('1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#');el('review').click();return until(()=>el('report').textContent.includes('Accuracy')&&btn('report','Blunder'),T*2)});
   await test('Showing a blunder draws two arrows',()=>{btn('report','Blunder').click();return el('arrow').children.length===4});
-  await test('Analysis can be cancelled',async()=>{el('review').click();if(!await until(()=>btn('report','Cancel analysis')))return false;btn('report','Cancel analysis').click();return run('rev')===null});
-  await test('Grading rules',()=>{const g=(bestScore,playedScore,o)=>w.classify({best:'a',played:'b',secondScore:null,bestScore,playedScore,...o}),top={played:'a'};
-    const got=[g(30,25),g(30,-40),g(30,-100),g(30,-250),g(400,20),g(9999,1200),g(0,-9998),g(50,50,{...top,secondScore:0,sacrifice:true}),g(1200,1200,{...top,secondScore:900,sacrifice:true}),g(20,20,{...top,secondScore:-300}),g(20,20,{...top,secondScore:-300,recapture:true})].join();
-    const want='Excellent,Inaccuracy,Mistake,Blunder,Missed win,Missed win,Blunder,Brilliant,Best,Great,Best';if(got!==want)throw Error(got);return true});
+  await test('Analysis can be cancelled',async()=>{el('review').click();if(!await until(()=>btn('report','Cancel analysis')))return false;btn('report','Cancel analysis').click();return run('job')===null});
+  await test('Grading rules',()=>{const g=(bestScore,playedScore,o)=>w.classify({best:'a',played:'b',secondScore:null,bestScore,playedScore,...o}),top={played:'a'},sac={...top,secondScore:0,sacrifice:true};
+    const got=[g(30,25),g(35,35),g(35,35,{equal:true}),g(30,-40),g(30,-100),g(30,-250),g(200,-60),g(400,20),g(9999,1200),g(9999,0),g(9999,9995),g(0,-9998),g(-9998,-9999),g(50,50,{...sac,acceptScore:40}),g(50,50,{...sac,acceptScore:-300}),g(1200,1200,{...sac,secondScore:900,acceptScore:900}),g(20,20,{...top,secondScore:-300}),g(20,20,{...top,secondScore:-300,recapture:true})].join();
+    const want='Excellent,Excellent,Best,Inaccuracy,Mistake,Blunder,Blunder,Missed win,Missed mate,Missed win,Excellent,Blunder,Inaccuracy,Brilliant,Best,Best,Great,Best';if(got!==want)throw Error(got);return true});
   const judge=async(fen,sans)=>{const c=fen?new w.Chess(fen):new w.Chess();sans.split(' ').forEach(m=>{if(!c.move(m,{sloppy:true}))throw Error('bad move '+m)});const hist=c.history({verbose:true});return w.gradeAt(fen||undefined,hist,hist.length-1,16)};
-  const GOOD=['Best','Great','Excellent','Good'],BACK='6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1';
+  const proof=r=>{const s=r.m.color==='w'?1:-1,best=new w.Chess(r.fen).move({from:r.best.slice(0,2),to:r.best.slice(2,4),promotion:r.best[4]});return r.name+' | FEN '+r.fen+' | played '+r.m.san+' | best '+(best?best.san:r.best)+' | best '+run('ev('+r.bestScore*s+')')+', played '+run('ev('+r.playedScore*s+')')+(r.acceptScore===null?'':', if taken '+run('ev('+r.acceptScore*s+')'))+' | depth '+r.depth};
+  const GOOD=['Best','Great','Excellent','Good'],TOPS=['Best','Great'],BAD=['Blunder','Mistake'];
+  const BACK='6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1',MIRROR='r5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1',LUFT='6k1/5ppp/8/8/8/8/5PPP/3R2K1 b - - 0 1',PROMO='8/P6k/8/8/8/8/8/K7 w - - 0 1';
   for(const [name,fen,sans,ok] of [
-    ['1. e4 is sound',null,'e4',GOOD],
-    ['Mate in one is recognised',BACK,'Ra8',['Best','Great']],
-    ['Missing mate in one',BACK,'h3',['Missed win']],
-    ['Allowing Scholar’s mate',null,'e4 e5 Qh5 Nc6 Bc4 Nf6',['Blunder']],
-    ['Correct defence with g6',null,'e4 e5 Qh5 Nc6 Bc4 g6',GOOD],
-    ['Allowing Fool’s mate',null,'f3 e5 g4',['Blunder']],
-    ['Leaving the queen to be taken','rnb1kbnr/pppp1ppp/8/4p1q1/4P3/3P4/PPP2PPP/RNBQKBNR b KQkq - 0 3','a6',['Blunder']],
-    ['Morphy’s queen sacrifice','4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16','Qb8+',['Brilliant']],
-    ['Stalemating instead of mating','7k/8/6K1/8/8/8/8/5Q2 w - - 0 1','Qf7',['Missed win','Blunder']],
+    ['1. e4 is sound',null,'e4',GOOD],['1. d4 is sound',null,'d4',GOOD],
+    ['White mates in one',BACK,'Ra8',TOPS],['Black mates in one (mirror)',MIRROR,'Ra1',TOPS],
+    ['White misses mate',BACK,'h3',['Missed mate']],['Black misses mate (mirror)',MIRROR,'h6',['Missed mate']],
+    ['Slower mate is not punished','6k1/8/6K1/8/8/8/8/R7 w - - 0 1','Ra7',['Excellent']],
+    ['Stalemate throws away the win','7k/8/6K1/8/8/8/8/5Q2 w - - 0 1','Qf7',['Missed win']],
+    ['Allowing Scholar’s mate',null,'e4 e5 Qh5 Nc6 Bc4 Nf6',['Blunder']],['Correct defence with g6',null,'e4 e5 Qh5 Nc6 Bc4 g6',GOOD],
+    ['Allowing Fool’s mate',null,'f3 e5 g4',['Blunder']],['Black delivers Fool’s mate',null,'f3 e5 g4 Qh4',TOPS],['Black misses Fool’s mate',null,'f3 e5 g4 a6',['Missed win','Missed mate']],
+    ['Queen left to be taken','rnb1kbnr/pppp1ppp/8/4p1q1/4P3/3P4/PPP2PPP/RNBQKBNR b KQkq - 0 3','a6',['Blunder']],
+    ['Refuted queen sacrifice',null,'e4 e5 Qh5 Nc6 Qxf7',['Blunder']],['Refuted bishop sacrifice on f7',null,'e4 e5 Bc4 Nc6 Bxf7',BAD],
+    ['Refuted bishop sacrifice on d5',null,'e4 c6 Bc4 d5 Bxd5',BAD],['Refuted knight sacrifice',null,'d4 d5 Nf3 Nf6 Ng5 h6 Nxf7',BAD],
+    ['Morphy’s queen sacrifice','4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16','Qb8',['Brilliant']],
+    ['Legal’s knight sacrifice idea',null,'e4 e5 Nf3 d6 Bc4 Bg4 Nc3 g6 Nxe5',['Brilliant','Great','Best']],
+    ['Defence: ignoring the back rank',LUFT,'Kh8',['Blunder']],['Defence: making an escape square',LUFT,'h6',GOOD],
+    ['Endgame: queening wins',PROMO,'a8=Q',TOPS],['Endgame: knight promotion only draws',PROMO,'a8=N',['Missed win']],
     ['Normal recapture',null,'e4 d5 exd5 Qxd5',GOOD],
-    ['Saving a draw by repetition','7k/8/8/8/8/8/8/1K4Q1 w - - 0 1','Kc1 Kh7 Kb1 Kh8 Kc1 Kh7 Kb1 Kh8',['Best','Great']]])
-    await test('Grade: '+name,async()=>{const r=await judge(fen,sans);if(!r||!ok.includes(r.name))throw Error(r?'got '+r.name:'no result');return true});
+    ['Saving a draw by repetition','7k/8/8/8/8/8/8/1K4Q1 w - - 0 1','Kc1 Kh7 Kb1 Kh8 Kc1 Kh7 Kb1 Kh8',TOPS]])
+    await test('Grade: '+name,async()=>{const r=await judge(fen,sans);if(!r)throw Error('no result');if(!ok.includes(r.name))throw Error('expected '+ok.join(' or ')+', got '+proof(r));return proof(r)});
+  await test('An interrupted search cannot leak into another position',async()=>{const first=judge(BACK,'Rb1'),second=judge(null,'c4');const [x,y]=await Promise.all([first,second]);if(x!==null||!y||Math.abs(y.bestScore)>300)throw Error('mixed results');return true});
   frame.remove();
   KEYS.forEach((k,i)=>saved[i]===null?localStorage.removeItem(k):localStorage.setItem(k,saved[i]));
   $('sum').textContent=results.filter(r=>r.startsWith('✅')).length+' of '+results.length+' passed';
